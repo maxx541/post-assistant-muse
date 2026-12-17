@@ -102,8 +102,7 @@ export function ymgalToItem(t: YmgalTopic): FeedItem {
 }
 
 /**
- * 讀最新消息。`資訊` 與 `專欄` 是兩個端點，都收 ——
- * 專欄多半是評論、企劃向的長文，對社群一樣有轉貼價值。
+ * 讀最新消息。只收「資訊」端點；「專欄」多半是評論、心得長文，使用者只要情報。
  */
 export async function fetchYmgal(limit: number): Promise<FeedItem[]> {
   const token = await ymgalToken()
@@ -114,7 +113,7 @@ export async function fetchYmgal(limit: number): Promise<FeedItem[]> {
   }
 
   const out: FeedItem[] = []
-  for (const path of ['/open/topic/news', '/open/topic/column']) {
+  for (const path of ['/open/topic/news']) {
     try {
       const res = await fetch(`${YMGAL_BASE}${path}?page=1`, {
         headers,

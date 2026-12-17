@@ -31,9 +31,11 @@ const PLATFORMS = {
   facebook: { body: [null, null], tags: [1, 3] },
   threads: { body: [100, 200], tags: [2, 4] },
   instagram: { body: [138, 150], tags: [3, 5] },
-  x: { body: [71, 100], tags: [1, 3] }
+  x: { body: [71, 100], tags: [0, 3] }
 }
 
+const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm'])
+const isVideo = f => VIDEO_EXT.has(extname(String(f)).toLowerCase())
 const chars = s => [...String(s ?? '')]
 const cut = (s, n) => chars(s).slice(0, n).join('')
 const exists = p => fs.access(p).then(() => true, () => false)
@@ -73,19 +75,26 @@ export function checkDraft(d) {
     if (!PLATFORMS[v.platform]) { errs.push(`${at} platform 必須是 ${Object.keys(PLATFORMS).join('/')}`); continue }
     const body = String(v.body || '')
     const lines = body.trim().split('\n')
-    if (!/^【[^】]+】/.test(lines[0])) errs.push(`${at} 首行必須是【體裁】標題`)
+    const last = lines[lines.length - 1].trim()
+    const hasTags = /^(#\S+\s*)+$/.test(last)
+    // 規範第九節：X 不用【體裁】開頭、不放來源行，hashtag 可以不放
+    const isX = v.platform === 'x'
+    if (!isX && !/^【[^】]+】/.test(lines[0])) errs.push(`${at} 首行必須是【體裁】標題`)
     if (EMOJI.test(body)) errs.push(`${at} 含 emoji`)
     if (/https?:\/\//i.test(body)) errs.push(`${at} 正文含網址（改寫「網址放留言」）`)
-    if (!/（來源：[^）]+）/.test(body)) errs.push(`${at} 缺（來源：…）`)
-    const last = lines[lines.length - 1].trim()
-    if (!/^(#\S+\s*)+$/.test(last)) errs.push(`${at} 最末行必須是 hashtag`)
-    else {
+    if (!isX && !/（來源：[^）]+）/.test(body)) errs.push(`${at} 缺（來源：…）`)
+    if (isX && /^【[^】]+】/.test(lines[0])) warns.push(`${at} X 版不用【體裁】開頭（規範第九節）`)
+    if (isX && /（來源：/.test(body)) warns.push(`${at} X 版不放（來源：…）（規範第九節）`)
+    if (!hasTags) {
+      if (!isX) errs.push(`${at} 最末行必須是 hashtag`)
+    } else {
       const n = last.split(/\s+/).length, [lo, hi] = PLATFORMS[v.platform].tags
       if (n < lo || n > hi) errs.push(`${at} hashtag ${n} 個，${v.platform} 要 ${lo}–${hi} 個`)
     }
-    if (body.search(/（來源：/) > body.trimEnd().lastIndexOf('\n')) errs.push(`${at} 來源必須在 hashtag 之前`)
-    // 正文長度：去掉首行標題、來源、繪師、hashtag 行再算
-    const text = lines.slice(1, -1).filter(l => !/^（(來源|繪師)：/.test(l.trim())).join('').replace(/（來源：[^）]*）/g, '')
+    if (!isX && body.search(/（來源：/) > body.trimEnd().lastIndexOf('\n')) errs.push(`${at} 來源必須在 hashtag 之前`)
+    // 正文長度：去掉首行標題、來源、繪師、hashtag 行再算（X 沒有標題行；沒放 hashtag 時最末行也算正文）
+    const bodyLines = isX ? (hasTags ? lines.slice(0, -1) : lines) : lines.slice(1, -1)
+    const text = bodyLines.filter(l => !/^（(來源|繪師)：/.test(l.trim())).join('').replace(/（來源：[^）]*）/g, '')
     const [bmin, bmax] = PLATFORMS[v.platform].body
     if (bmin !== null && (chars(text).length < bmin * 0.8 || chars(text).length > bmax * 1.5))
       warns.push(`${at} 正文約 ${chars(text).length} 字，${v.platform} 建議 ${bmin}–${bmax}`)
@@ -121,7 +130,7 @@ async function cmdShow(ids) {
     console.log(`來源：${m.sourceGuess || m.handle}｜作者：${m.author}｜發佈：${m.postedAt}｜已撰寫：${m.written}`)
     console.log(`網址：${m.finalUrl || m.url}`)
     console.log(`導流連結（留言用）：${m.links.map(l => l.url).join(' , ') || '無'}`)
-    console.log(`圖片（${join(INBOX, id, 'images')}）：${m.images.join(' ')}`)
+    console.log(`圖片與影片（${join(INBOX, id, 'images')}）：${m.images.map(f => (isVideo(f) ? f + '（影片）' : f)).join(' ')}`)
     console.log('--- 原文 ---\n' + m.text + '\n')
   }
 }
@@ -197,6 +206,9 @@ async function cmdWrite(draftPath, ids) {
       post.images.push({ file: name, artist: '', alt: '', sourceUrl: m.finalUrl || m.url, selected: !merged || post.images.length < MAX_SELECTED_IMAGES })
     }
   }
+  // 有影片時預設只勾第一支影片、圖片都不勾：平台一則貼文不能同時帶影片與圖片（跟網頁的 defaultSelection 同規則）
+  const firstVideo = post.images.findIndex(i => isVideo(i.file))
+  if (firstVideo >= 0) post.images.forEach((i, k) => { i.selected = k === firstVideo })
   await writeJson(join(dst, 'post.json'), post)
 
   for (const [i, v] of d.variants.entries()) {

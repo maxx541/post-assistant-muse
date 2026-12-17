@@ -16,6 +16,8 @@ export interface ScrapeResult {
   images: string[]
   /** og:image／twitter:image 這類站方自己指定的代表圖，是 images 的子集 */
   heroImages: string[]
+  /** og:video 等站方指定的影片網址（可能是直連檔，也可能是嵌入播放器，下載時會判斷） */
+  videos: string[]
   /** 文章發佈時間（ISO）。抓不到就空的 —— 計分時要靠它算時效 */
   publishedAt: string
   warning: string
@@ -212,6 +214,20 @@ export async function scrapeUrl(url: string): Promise<ScrapeResult> {
     return Number.isFinite(t) ? new Date(t).toISOString() : ''
   })()
 
+  const videoSeen = new Set<string>()
+  const videos: string[] = []
+  for (const r of [
+    ...metaAll(html, 'og:video:secure_url'),
+    ...metaAll(html, 'og:video:url'),
+    ...metaAll(html, 'og:video'),
+    ...metaAll(html, 'twitter:player:stream')
+  ]) {
+    const abs = absolutize(r, finalUrl)
+    if (!abs || videoSeen.has(abs)) continue
+    videoSeen.add(abs)
+    videos.push(abs)
+  }
+
   const heroSeen = new Set<string>()
   const heroImages: string[] = []
   for (const r of heroRaw) {
@@ -230,6 +246,7 @@ export async function scrapeUrl(url: string): Promise<ScrapeResult> {
     sourceGuess: guessSource(finalUrl, siteName, html),
     images,
     heroImages,
+    videos,
     publishedAt,
     warning
   }

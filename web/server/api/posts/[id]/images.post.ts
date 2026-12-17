@@ -1,7 +1,11 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 
-/** 支援兩種來源：multipart 上傳（拖曳／Ctrl+V），或 JSON { urls: [] } 從網址下載 */
+/**
+ * 支援兩種來源：multipart 上傳（拖曳／Ctrl+V），或 JSON { urls: [] } 從網址下載。
+ * 影片也走這裡：上傳的檔案副檔名是 mp4／mov／m4v／webm 就當影片收；
+ * 網址是影片檔、已知影音站（YouTube、Bilibili、IG Reels…），或帶 video: true，就用影片下載。
+ */
 export default defineEventHandler(async event => {
   const id = safeSegment(getRouterParam(event, 'id') || '')
   const post = await loadPost(id)
@@ -18,15 +22,20 @@ export default defineEventHandler(async event => {
     for (const part of parts) {
       if (!part.filename || !part.data?.length) continue
       const ext = extFromType(part.type || '', part.filename)
+      if (VIDEO_EXT.has(ext) && part.data.length > MAX_VIDEO_BYTES) {
+        failed.push({ url: part.filename, reason: `影片超過 ${MAX_VIDEO_BYTES / 1048576} MB 上限` })
+        continue
+      }
       const name = await nextImageName(dir, ext)
       await fs.writeFile(join(dir, name), part.data)
       added.push(name)
     }
   } else {
-    const body = await readBody<{ urls?: string[]; referer?: string }>(event)
+    const body = await readBody<{ urls?: string[]; referer?: string; video?: boolean }>(event)
     for (const url of body?.urls || []) {
       try {
-        const name = await downloadImage(url, dir, body?.referer || '')
+        const isVid = !!body?.video || wantsVideo(url)
+        const name = isVid ? (await downloadVideo(url, dir, body?.referer || '')).file : await downloadImage(url, dir, body?.referer || '')
         added.push(name)
         post.images.push({ file: name, artist: '', alt: '', sourceUrl: url, selected: true })
       } catch (e) {

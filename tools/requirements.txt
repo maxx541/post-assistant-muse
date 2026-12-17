@@ -2,3 +2,5 @@
 #   py -m pip install -r tools/requirements.txt
 #   py -m playwright install chromium
 playwright>=1.40
+# 影片下載（YouTube、X、Bilibili、IG Reels…）。合併音視軌需要系統有 ffmpeg
+yt-dlp

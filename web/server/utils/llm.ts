@@ -142,6 +142,8 @@ export interface GenerateInput {
   memory: string
   perPlatform: number
   images: { media_type: string; data: string }[]
+  /** 貼文會帶幾支影片。模型看不到影片內容，只用來提醒文案要把影片當貼文的一部分 */
+  videoCount?: number
   /**
    * 合併撰寫：兩則以上素材寫成一篇，第一則是主素材。
    * 有給（且超過一則）時會取代 text／sourceName／sourceUrl，逐則包成 <素材 N> 送出。
@@ -222,7 +224,7 @@ export function endpointFor(baseUrl: string, path: 'chat/completions' | 'models'
 
 // ── prompt ────────────────────────────────────────────────────────
 export function buildSystemPrompt(spec: string, memory = ''): string {
-  return `你是「GalGame文化同好會」社群粉專的文案撰寫者。以下是這個社群的完整《文案撰寫規範》，你產出的每一則文案都必須符合它。
+  return `你是「台灣Galgame同好會」社群粉專的文案撰寫者。以下是這個社群的完整《文案撰寫規範》，你產出的每一則文案都必須符合它。
 
 <文案撰寫規範>
 ${spec}
@@ -286,6 +288,12 @@ export function buildUserText(input: GenerateInput): string {
     )
   }
   if (input.images.length) lines.push(`附上 ${Math.min(input.images.length, MAX_IMAGES)} 張素材圖，請看圖判斷內容`)
+  if (input.videoCount) {
+    lines.push(
+      `這則貼文會附 ${input.videoCount} 支影片（你看不到影片內容，只能依原文判斷；文案要把影片當成貼文的一部分，` +
+        '可以寫「影片裡…」「看看影片」，但不要編造影片裡沒有根據的內容，也不要寫「如圖」）'
+    )
+  }
   if (merged) {
     lines.push('', ...mergeSourceLines(input.sources!))
   } else if (input.text.trim()) {
@@ -408,6 +416,8 @@ export async function loadImagesFrom(files: { path: string; name: string; lead?:
   const pathOf = new Map(files.map(f => [f.name, f.path]))
 
   for (const f of files) {
+    // 影片不送給模型（只在 buildUserText 提醒有影片），也不算「格式不支援」
+    if (/\.(mp4|mov|m4v|webm)$/i.test(f.path)) continue
     if (!IMAGE_MIME[extname(f.path).toLowerCase()]) {
       skipped.push(`${f.name}（格式不支援）`)
       continue

@@ -34,9 +34,11 @@ export default defineEventHandler(async event => {
   // 規範檢查只提醒不擋；平台的硬限制（字數、缺圖）才擋，
   // 因為那些等到時間到一定會失敗，不如現在就講
   const lintIssues = lintForPublish(variant.body)
-  const imageCount = post.images.filter(i => i.selected).length
+  const picked = post.images.filter(i => i.selected)
+  const videoCount = picked.filter(i => isVideoFile(i.file)).length
+  const imageCount = picked.length - videoCount
   for (const p of platforms) {
-    const b = platformBlockers(p, variant.body, imageCount)
+    const b = platformBlockers(p, variant.body, imageCount, videoCount)
     if (b.length) throw createError({ statusCode: 400, message: b.join('；') })
   }
 

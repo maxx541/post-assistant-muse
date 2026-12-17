@@ -136,6 +136,15 @@ export function discoverFeedUrl(html: string, baseUrl: string): string {
   }
 }
 
+/**
+ * 專欄、心得、評測這類不是情報，網站來源一律不收。
+ * 只看分類與標題：內文常順口提到「感想」，看內文會誤殺情報。
+ */
+const OPINION = /专栏|專欄|コラム|心得|感想|评测|評測|测评|測評|レビュー|\b(column|review)\b/i
+export function isOpinion(it: { title: string; categories?: string[] }): boolean {
+  return [it.title, ...(it.categories || [])].some(s => OPINION.test(String(s || '')))
+}
+
 /** 一篇文章當成候選時的 id。用網址，跟 Notion 那條線一致 */
 export function feedItemId(it: Pick<FeedItem, 'link'>): string {
   return String(it.link || '').split('#')[0] || ''

@@ -367,6 +367,14 @@ export async function runWeb(ctx?: JobCtx): Promise<RunReport> {
   const existing = await existingSourceUrls()
   const now = Date.now()
 
+  // 過濾上線前就收進候選的專欄／心得，移到「已忽略」（沒刪，還找得回來）
+  for (const c of candidates) {
+    if (c.sourceType === 'web' && c.status === 'pending' && isOpinion({ title: c.text.split('\n')[0] || '' })) {
+      c.status = 'ignored'
+    }
+  }
+  await saveCandidates(candidates)
+
   for (const site of targets) {
     if (ctx?.shouldStop()) {
       ctx.note('已停止，剩下的網站沒有抓')
@@ -385,6 +393,10 @@ export async function runWeb(ctx?: JobCtx): Promise<RunReport> {
       for (const it of items) {
         const id = feedItemId(it)
         if (!id) continue
+        if (isOpinion(it)) {
+          report.skipped++
+          continue
+        }
         if (seen.includes(id) || existing.includes(id)) {
           report.skipped++
           continue
@@ -430,7 +442,7 @@ export async function runWeb(ctx?: JobCtx): Promise<RunReport> {
 
       await saveSeen(seen)
       await saveCandidates(candidates)
-      const how = via === 'html' ? '（爬列表頁）' : via === 'api' ? '（站台 API）' : ''
+      const how = via === 'html' ? '（讀列表頁）' : via === 'api' ? '（站台 API）' : ''
       ctx?.step(`${label}：讀到 ${items.length} 篇，新的 ${fresh} 篇${how}`)
     } catch (e) {
       const msg = (e as { message?: string }).message || String(e)
@@ -462,6 +474,11 @@ export async function fetchSiteFeed(site: WebSource, limit: number) {
   // 有專屬 API 的站先走 API —— 拿到的東西比爬頁面完整，ymgal 連互動數都給
   if (isYmgal(site.url)) {
     return { items: await fetchYmgal(limit), feedUrl: '', via: 'api' as const }
+  }
+  // kungal 的 RSS 沒圖、彙整情報又共用網址，改讀列表頁；讀不到才往下走 RSS
+  if (isKungal(site.url)) {
+    const r = await readKungal(site.url, limit)
+    if (r.length) return { items: r, feedUrl: '', via: 'html' as const }
   }
 
   const tryUrls = [site.feedUrl, site.url].filter(Boolean) as string[]
@@ -525,6 +542,19 @@ async function scrapeArticles(links: { url: string; title: string }[]): Promise<
     }
   }
   return out
+}
+
+async function readKungal(url: string, limit: number) {
+  try {
+    const res = await fetch(kungalListUrl(url), {
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; galgame-post-tool/1.0)' },
+      signal: AbortSignal.timeout(30_000)
+    })
+    return res.ok ? parseKungal(await res.text(), limit) : []
+  } catch (e) {
+    logWarn('discover', `kungal 列表頁讀取失敗：${(e as Error).message}`)
+    return []
+  }
 }
 
 async function readFeed(url: string, limit: number) {

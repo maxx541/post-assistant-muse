@@ -20,10 +20,13 @@
         <!-- 圖片放在文字編輯上面 -->
         <section class="card pad stack">
           <div class="row wrap">
-            <strong class="h2">圖片</strong>
-            <span class="tiny faint">{{ post.images.length }} 張</span>
+            <strong class="h2">圖片與影片</strong>
+            <span class="tiny faint">{{ mediaCountText(post.images.map(i => i.file)) }}</span>
             <span class="spacer grow" />
+            <button class="sm" :disabled="mediaBusy" @click="mediaEl?.click()">加入檔案</button>
+            <input ref="mediaEl" type="file" accept="image/*,video/*" multiple hidden @change="onMediaPick" />
             <button class="primary sm" @click="openFolder">開啟圖片資料夾</button>
+            <button class="sm" @click="copyFolderPath">複製資料夾連結</button>
           </div>
           <div v-if="post.images.length" class="imgs">
             <div
@@ -38,7 +41,16 @@
               @drop.prevent="onDrop(i)"
               @dragend="dragFrom = -1; dragOver = -1"
             >
-              <img :src="`/api/media/posts/${eid}/${img.file}?w=240`" :alt="img.file" draggable="false" loading="lazy" decoding="async" />
+              <video
+                v-if="isVideoName(img.file)"
+                :src="`/api/media/posts/${eid}/${img.file}`"
+                muted
+                playsinline
+                preload="metadata"
+                draggable="false"
+              />
+              <img v-else :src="`/api/media/posts/${eid}/${img.file}?w=240`" :alt="img.file" draggable="false" loading="lazy" decoding="async" />
+              <span v-if="isVideoName(img.file)" class="vbadge tiny">影片</span>
               <span v-if="img.selected" class="ord">{{ publishIndex(i) }}</span>
               <span v-else class="ord skip">略</span>
               <label class="pick" :title="img.selected ? '發佈時會帶上' : '發佈時會跳過'">
@@ -47,10 +59,25 @@
               <span class="fname tiny mono">{{ img.file }}</span>
             </div>
           </div>
-          <div v-else class="tiny faint" style="text-align: center; padding: 8px">沒有圖片</div>
+          <div v-else class="tiny faint" style="text-align: center; padding: 8px">沒有圖片或影片</div>
           <p class="tiny muted" style="margin: 0">
             <b>拖曳換順序</b>，左上角是發佈順序，第一張是封面；沒勾的會跳過。
+            <b>一則貼文要嘛一支影片、要嘛圖片，不能混</b>，影片在 Instagram 會發成 Reels。
           </p>
+          <p v-if="mediaConflict" class="warnbox small" style="margin: 0">{{ mediaConflict }}</p>
+          <div class="row" style="gap: 6px">
+            <input
+              v-model="videoUrl"
+              type="text"
+              class="sm-in grow"
+              placeholder="從網址下載影片（YouTube、X、Bilibili、IG Reels，或直接的 .mp4 連結）"
+              :disabled="mediaBusy"
+              @keydown.enter.prevent="downloadVideoUrl"
+            />
+            <button class="sm" :disabled="mediaBusy || !videoUrl.trim()" @click="downloadVideoUrl">
+              {{ mediaBusy ? '處理中…' : '下載影片' }}
+            </button>
+          </div>
           <details v-if="post.images.length" class="small">
             <summary class="muted">標繪師（會組成（繪師：…））</summary>
             <div v-for="img in post.images" :key="img.file" class="row" style="gap: 6px; margin-top: 6px">
@@ -202,7 +229,7 @@
               </div>
 
               <p class="tiny faint" style="margin: 0">
-                {{ selectedImages.length }} 張圖。
+                {{ mediaCountText(selectedFiles) }}。
                 <template v-if="pubWhen === 'later'">
                   <template v-if="useMetaSchedule && pubPlats.includes('facebook')">
                     FB 交給 Meta，關機照發；
@@ -277,6 +304,7 @@
             :text="active.body"
             :platform="active.platform"
             :images="selectedImages"
+            :videos="selectedVideos"
             :comment="commentText"
           />
         </section>
@@ -440,22 +468,36 @@ const { data: plats } = await useFetch<{
 const pubTargets = computed(() => {
   const chars = [...(active.value?.body || '')].length
   const imgs = selectedImages.value.length
+  const vids = selectedVideos.value.length
+  const mixed = vids > 0 && imgs > 0
   return [
     {
       key: 'facebook' as Plat,
       name: 'Facebook',
-      ready: !!fb.value?.connected,
-      hint: fb.value?.connected ? fb.value.pageName : '未連接專頁'
+      ready: !!fb.value?.connected && !mixed && vids <= 1,
+      hint: !fb.value?.connected
+        ? '未連接專頁'
+        : mixed
+          ? '影片與圖片不能混'
+          : vids > 1
+            ? '只能一支影片'
+            : fb.value.pageName
     },
     {
       key: 'instagram' as Plat,
       name: 'Instagram',
-      ready: !!plats.value?.instagram.connected && imgs > 0,
+      ready: !!plats.value?.instagram.connected && (imgs > 0 || vids > 0) && !mixed && vids <= 1,
       hint: !plats.value?.instagram.connected
         ? '未連接'
-        : !imgs
-          ? '一定要有圖'
-          : `${imgs} 張圖`
+        : mixed
+          ? '影片與圖片不能混'
+          : vids > 1
+            ? '只能一支影片'
+            : vids
+              ? '1 支影片（Reels）'
+              : !imgs
+                ? '一定要有圖或影片'
+                : `${imgs} 張圖`
     },
     {
       key: 'threads' as Plat,
@@ -674,9 +716,71 @@ const categoryOptions = computed(() => {
   const cur = post.value?.category
   return [...new Set([...CATEGORIES, ...(cur ? [cur] : [])])]
 })
+const selectedFiles = computed(() => (post.value?.images || []).filter(i => i.selected).map(i => i.file))
 const selectedImages = computed(() =>
-  (post.value?.images || []).filter(i => i.selected).map(i => `/api/media/posts/${eid}/${i.file}?w=800`)
+  selectedFiles.value.filter(f => !isVideoName(f)).map(f => `/api/media/posts/${eid}/${f}?w=800`)
 )
+const selectedVideos = computed(() =>
+  selectedFiles.value.filter(isVideoName).map(f => `/api/media/posts/${eid}/${f}`)
+)
+/** 三個平台共通的硬限制，勾選時就提醒，不要等到發佈才被擋 */
+const mediaConflict = computed(() => {
+  const v = selectedVideos.value.length
+  const i = selectedImages.value.length
+  if (v > 1) return `目前勾了 ${v} 支影片，一則貼文只能帶一支。`
+  if (v && i) return '同時勾了影片和圖片：平台不能一起發，請取消勾選其中一種。'
+  return ''
+})
+
+const mediaEl = ref<HTMLInputElement | null>(null)
+const mediaBusy = ref(false)
+const videoUrl = ref('')
+async function uploadMedia(files: File[]) {
+  const list = files.filter(isMediaFileObj)
+  if (!list.length || mediaBusy.value) return
+  mediaBusy.value = true
+  try {
+    const fd = new FormData()
+    list.forEach((f, i) => fd.append('f' + i, f, f.name))
+    const r = await $fetch<{ added: string[]; failed: { url: string; reason: string }[] }>(`/api/posts/${eid}/images`, {
+      method: 'POST',
+      body: fd
+    })
+    await reload()
+    if (r.failed.length) toastErr(r.failed.map(f => `${f.url}：${f.reason}`).join('；'))
+    else toast(`已加入 ${r.added.length} 個檔案`)
+  } catch (e) {
+    toastErr('上傳失敗：' + errMsg(e))
+  } finally {
+    mediaBusy.value = false
+  }
+}
+function onMediaPick(e: Event) {
+  const el = e.target as HTMLInputElement
+  uploadMedia([...(el.files || [])])
+  el.value = ''
+}
+async function downloadVideoUrl() {
+  const u = videoUrl.value.trim()
+  if (!u || mediaBusy.value) return
+  mediaBusy.value = true
+  try {
+    const r = await $fetch<{ added: string[]; failed: { url: string; reason: string }[] }>(`/api/posts/${eid}/images`, {
+      method: 'POST',
+      body: { urls: [u], video: true }
+    })
+    await reload()
+    if (r.failed.length) toastErr('影片沒抓到：' + r.failed[0]!.reason)
+    else {
+      toast('影片已下載')
+      videoUrl.value = ''
+    }
+  } catch (e) {
+    toastErr('影片下載失敗：' + errMsg(e))
+  } finally {
+    mediaBusy.value = false
+  }
+}
 const artists = computed(() =>
   [...new Set((post.value?.images || []).map(i => i.artist.trim()).filter(Boolean))]
 )
@@ -897,6 +1001,16 @@ async function openFolder() {
   }
 }
 
+async function copyFolderPath() {
+  try {
+    const r = await $fetch<{ dir: string }>('/api/folder-path', { params: { kind: 'post', id } })
+    await navigator.clipboard.writeText(r.dir)
+    toast('資料夾路徑已複製')
+  } catch (e) {
+    toastErr(errMsg(e))
+  }
+}
+
 function markPublished() {
   post.value!.publishRecords.push({ platform: pubPlatform.value, at: new Date().toISOString(), url: '' })
   post.value!.status = 'published'
@@ -1025,7 +1139,12 @@ async function removePost() {
 /* 拖到哪一格就在那一格左邊畫一條線，看得出會插在哪 */
 .imgcell.over { border-left-color: var(--accent); }
 .imgcell.off img { opacity: 0.32; filter: grayscale(1); }
-.imgcell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.imgcell img, .imgcell video { width: 100%; height: 100%; object-fit: cover; display: block; background: #000; }
+.imgcell.off video { opacity: 0.32; filter: grayscale(1); }
+.vbadge {
+  position: absolute; left: 5px; bottom: 22px; background: rgba(0, 0, 0, 0.6); color: #fff;
+  padding: 1px 6px; border-radius: 5px;
+}
 .ord {
   position: absolute; top: 5px; left: 5px; min-width: 20px; height: 20px;
   display: flex; align-items: center; justify-content: center;

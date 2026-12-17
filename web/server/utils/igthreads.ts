@@ -14,6 +14,10 @@ import { basename, extname } from 'node:path'
  * 實測可行（CDN 網址不帶 token 也抓得到），而且不必辦第三方圖床。
  * 缺點是那是 Meta 的簽章網址，哪天改規則就得換成真的圖床。
  *
+ * 影片同一招：本機影片以 published=false 傳到 FB 專頁，等 Meta 處理完讀 source 網址，
+ * 餵給 IG（REELS）或 Threads（VIDEO）的容器，發完把暫存影片刪掉。
+ * 這條路沒辦法在沒有 Meta 憑證的環境實測，上線前先用小檔案在自己的帳號試一次。
+ *
  * 另外兩邊都沒有排程 API：FB 的 scheduled_publish_time 在 IG 會回
  * 「(#3) User must be on whitelist」，Threads 則是整個參數被忽略。
  * 所以這兩個平台的排程一律由本機的排程器在時間到時呼叫這裡。
@@ -23,11 +27,14 @@ import { basename, extname } from 'node:path'
 const MAX_MEDIA = 10
 /** 等容器處理完的上限 */
 const CONTAINER_TIMEOUT_MS = 90_000
+/** 影片轉檔比圖片久得多 */
+const VIDEO_CONTAINER_TIMEOUT_MS = 10 * 60_000
 
 export interface PublishResult {
   externalId: string
   permalink: string
   photos: number
+  videos?: number
   commentId: string
   commentSkipped: string
   notes: string[]
@@ -78,9 +85,38 @@ export async function cleanupTempPhotos(m: MetaSettings, ids: string[]) {
   }
 }
 
+/**
+ * 把本機影片變成公開網址。回傳網址與暫存的 FB video id（發完要刪）。
+ * 上傳後 Meta 還要處理一陣子，要等 status.video_status 變 ready 才讀得到可用的 source。
+ */
+export async function toPublicVideoUrl(m: MetaSettings, videoPath: string) {
+  const { blob, name } = await videoBlob(videoPath)
+  const form = new FormData()
+  form.append('access_token', m.pageToken)
+  form.append('published', 'false')
+  form.append('source', blob, name)
+  const d = await graphPost(m.graphVersion, `${m.pageId}/videos`, form, `暫存影片 ${name}`, VIDEO_UPLOAD_TIMEOUT_MS)
+  const id = String(d.id || '')
+  if (!id) throw createError({ statusCode: 502, message: '上傳暫存影片沒有回傳 id' })
+
+  const end = Date.now() + VIDEO_CONTAINER_TIMEOUT_MS
+  while (Date.now() < end) {
+    const info = await graphGet(m.graphVersion, id, { access_token: m.pageToken, fields: 'status,source' })
+    const st = String(info.status?.video_status || '')
+    if (st === 'ready' && info.source) return { url: String(info.source), tempVideoId: id }
+    if (st === 'error') {
+      await cleanupTempPhotos(m, [id])
+      throw createError({ statusCode: 502, message: '暫存影片處理失敗：Meta 不接受這支影片（檢查編碼，建議 H.264 + AAC 的 mp4）' })
+    }
+    await sleep(4000)
+  }
+  await cleanupTempPhotos(m, [id])
+  throw createError({ statusCode: 504, message: '暫存影片等太久還沒處理完' })
+}
+
 /** 等容器處理完。IG 會給 status_code，Threads 沒有就直接等固定秒數 */
-async function waitContainer(m: MetaSettings, containerId: string, label: string) {
-  const end = Date.now() + CONTAINER_TIMEOUT_MS
+async function waitContainer(m: MetaSettings, containerId: string, label: string, timeoutMs = CONTAINER_TIMEOUT_MS) {
+  const end = Date.now() + timeoutMs
   while (Date.now() < end) {
     const d = await graphGet(m.graphVersion, containerId, {
       access_token: m.pageToken,
@@ -103,21 +139,37 @@ async function waitContainer(m: MetaSettings, containerId: string, label: string
 
 export async function publishToInstagram(
   m: MetaSettings,
-  input: { message: string; imagePaths: string[]; comment?: string }
+  input: { message: string; imagePaths: string[]; videoPath?: string; comment?: string }
 ): Promise<PublishResult> {
   if (!m.igUserId) {
     throw createError({ statusCode: 400, message: '還沒設定 Instagram 帳號。到「設定」頁按自動偵測。' })
   }
-  if (!input.imagePaths.length) {
-    throw createError({ statusCode: 400, message: 'Instagram 一定要有圖，這則貼文沒有選任何圖片' })
+  if (!input.imagePaths.length && !input.videoPath) {
+    throw createError({ statusCode: 400, message: 'Instagram 一定要有圖或影片，這則貼文沒有選任何媒體' })
   }
-  logInfo('meta', `發佈到 Instagram @${m.igUsername || m.igUserId}｜${input.imagePaths.length} 張圖`)
+  logInfo(
+    'meta',
+    `發佈到 Instagram @${m.igUsername || m.igUserId}｜${input.videoPath ? '1 支影片（Reels）' : input.imagePaths.length + ' 張圖'}`
+  )
 
-  const { urls, tempPhotoIds, notes } = await toPublicUrls(m, input.imagePaths)
+  const { urls, tempPhotoIds, notes } = await toPublicUrls(m, input.videoPath ? [] : input.imagePaths)
   try {
     let containerId: string
+    let isVideo = false
 
-    if (urls.length === 1) {
+    if (input.videoPath) {
+      // 影片一律發成 Reels（IG 已不再提供一般的影片貼文），同時分享到動態
+      const v = await toPublicVideoUrl(m, input.videoPath)
+      tempPhotoIds.push(v.tempVideoId)
+      isVideo = true
+      const d = await graphPostParams(m, `${m.igUserId}/media`, {
+        media_type: 'REELS',
+        video_url: v.url,
+        caption: input.message,
+        share_to_feed: 'true'
+      })
+      containerId = String(d.id || '')
+    } else if (urls.length === 1) {
       const d = await graphPostParams(m, `${m.igUserId}/media`, {
         image_url: urls[0]!,
         caption: input.message
@@ -143,7 +195,12 @@ export async function publishToInstagram(
     }
 
     if (!containerId) throw createError({ statusCode: 502, message: 'Instagram 沒有回傳容器 id' })
-    await waitContainer(m, containerId, 'Instagram 容器')
+    await waitContainer(
+      m,
+      containerId,
+      isVideo ? 'Instagram Reels 容器' : 'Instagram 容器',
+      isVideo ? VIDEO_CONTAINER_TIMEOUT_MS : CONTAINER_TIMEOUT_MS
+    )
 
     const pub = await graphPostParams(m, `${m.igUserId}/media_publish`, { creation_id: containerId })
     const mediaId = String(pub.id || '')
@@ -175,7 +232,7 @@ export async function publishToInstagram(
     }
 
     logOk('meta', `Instagram 發佈完成｜${mediaId}`)
-    return { externalId: mediaId, permalink, photos: urls.length, commentId, commentSkipped, notes }
+    return { externalId: mediaId, permalink, photos: urls.length, videos: isVideo ? 1 : 0, commentId, commentSkipped, notes }
   } finally {
     await cleanupTempPhotos(m, tempPhotoIds)
   }
@@ -187,7 +244,7 @@ export const THREADS_MAX_CHARS = 500
 
 export async function publishToThreads(
   m: MetaSettings,
-  input: { message: string; imagePaths: string[] }
+  input: { message: string; imagePaths: string[]; videoPath?: string }
 ): Promise<PublishResult> {
   if (!m.threadsUserId || !m.threadsToken) {
     throw createError({ statusCode: 400, message: '還沒設定 Threads。到「設定」頁填 token 並測試連線。' })
@@ -199,13 +256,27 @@ export async function publishToThreads(
       message: `Threads 上限 ${THREADS_MAX_CHARS} 字，這個版本有 ${chars} 字。用 Threads 專用的版本，或先縮短。`
     })
   }
-  logInfo('meta', `發佈到 Threads @${m.threadsUsername || m.threadsUserId}｜${input.imagePaths.length} 張圖`)
+  logInfo(
+    'meta',
+    `發佈到 Threads @${m.threadsUsername || m.threadsUserId}｜${input.videoPath ? '1 支影片' : input.imagePaths.length + ' 張圖'}`
+  )
 
-  const { urls, tempPhotoIds, notes } = await toPublicUrls(m, input.imagePaths)
+  const { urls, tempPhotoIds, notes } = await toPublicUrls(m, input.videoPath ? [] : input.imagePaths)
   try {
     let containerId: string
+    let isVideo = false
 
-    if (!urls.length) {
+    if (input.videoPath) {
+      const v = await toPublicVideoUrl(m, input.videoPath)
+      tempPhotoIds.push(v.tempVideoId)
+      isVideo = true
+      const d = await threadsPost(m, `${m.threadsUserId}/threads`, {
+        media_type: 'VIDEO',
+        video_url: v.url,
+        text: input.message
+      })
+      containerId = String(d.id || '')
+    } else if (!urls.length) {
       const d = await threadsPost(m, `${m.threadsUserId}/threads`, {
         media_type: 'TEXT',
         text: input.message
@@ -239,7 +310,12 @@ export async function publishToThreads(
     }
 
     if (!containerId) throw createError({ statusCode: 502, message: 'Threads 沒有回傳容器 id' })
-    await waitThreadsContainer(m, containerId, 'Threads 容器')
+    await waitThreadsContainer(
+      m,
+      containerId,
+      'Threads 容器',
+      isVideo ? VIDEO_CONTAINER_TIMEOUT_MS : CONTAINER_TIMEOUT_MS
+    )
 
     let id = ''
     try {
@@ -273,7 +349,7 @@ export async function publishToThreads(
     }
 
     logOk('meta', `Threads 發佈完成｜${id}`)
-    return { externalId: id, permalink, photos: urls.length, commentId: '', commentSkipped: '', notes }
+    return { externalId: id, permalink, photos: urls.length, videos: isVideo ? 1 : 0, commentId: '', commentSkipped: '', notes }
   } finally {
     await cleanupTempPhotos(m, tempPhotoIds)
   }
@@ -321,8 +397,8 @@ async function threadsPost(m: MetaSettings, path: string, params: Record<string,
  * 而且真的還沒好的話照樣會失敗、還看不出原因。改成問 status ——
  * FINISHED 就走，ERROR 就把它的 error_message 講出來。
  */
-async function waitThreadsContainer(m: MetaSettings, id: string, label: string) {
-  const end = Date.now() + CONTAINER_TIMEOUT_MS
+async function waitThreadsContainer(m: MetaSettings, id: string, label: string, timeoutMs = CONTAINER_TIMEOUT_MS) {
+  const end = Date.now() + timeoutMs
   let last = ''
   while (Date.now() < end) {
     const d = await threadsGet(id, {

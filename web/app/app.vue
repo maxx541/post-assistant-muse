@@ -11,7 +11,7 @@
         <NuxtLink to="/settings">設定</NuxtLink>
       </nav>
       <span class="spacer" />
-      <span class="tiny faint">GalGame文化同好會</span>
+      <span class="tiny faint">台灣Galgame同好會</span>
     </header>
     <NuxtPage />
     <Toast />

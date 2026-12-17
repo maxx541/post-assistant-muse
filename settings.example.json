@@ -1,0 +1,28 @@
+{
+  "baseUrl": "",
+  "model": "",
+  "apiKey": "",
+  "sendImages": true,
+  "notion": {
+    "enabled": false,
+    "token": "",
+    "titleFilter": "",
+    "maxPages": 20,
+    "intervalHours": 6,
+    "autoRun": false,
+    "autoAccept": false
+  },
+  "meta": {
+    "appId": "",
+    "appSecret": "",
+    "pageId": "",
+    "pageName": "",
+    "pageToken": "",
+    "userToken": "",
+    "graphVersion": "",
+    "igUserId": "",
+    "threadsUserId": "",
+    "threadsToken": "",
+    "threadsUsername": ""
+  }
+}

@@ -40,10 +40,11 @@
 
         <section class="card pad stack">
           <div class="row">
-            <strong class="h2">圖片</strong>
-            <span class="tiny faint">{{ m.images.length }} 張，撰寫時會一起送給 AI 看</span>
+            <strong class="h2">圖片與影片</strong>
+            <span class="tiny faint">{{ mediaCountText(m.images) }}，圖片撰寫時會一起送給 AI 看</span>
             <span class="spacer grow" />
             <button class="ghost sm" @click="openFolder">開啟資料夾</button>
+            <button class="ghost sm" @click="copyFolderPath">複製資料夾連結</button>
           </div>
           <div
             class="drop"
@@ -53,12 +54,34 @@
             @drop.prevent="onDrop"
             @click="fileEl?.click()"
           >
-            <span class="small">拖曳圖片到這裡，或點一下選檔；也可以直接 Ctrl+V 貼上</span>
-            <input ref="fileEl" type="file" accept="image/*" multiple hidden @change="onPick" />
+            <span class="small">拖曳圖片或影片到這裡，或點一下選檔；圖片也可以直接 Ctrl+V 貼上</span>
+            <input ref="fileEl" type="file" accept="image/*,video/*" multiple hidden @change="onPick" />
+          </div>
+          <div class="row" style="gap: 6px">
+            <input
+              v-model="videoUrl"
+              type="text"
+              class="sm-in grow"
+              placeholder="影片網址（YouTube、X、Bilibili、IG Reels，或直接的 .mp4 連結）"
+              :disabled="videoBusy"
+              @keydown.enter.prevent="downloadVideoUrl"
+            />
+            <button class="sm" :disabled="videoBusy || !videoUrl.trim()" @click="downloadVideoUrl">
+              {{ videoBusy ? '下載中…' : '下載影片' }}
+            </button>
           </div>
           <div v-if="m.images.length" class="imgs">
             <div v-for="f in m.images" :key="f" class="imgcell">
-              <img :src="`/api/media/inbox/${eid}/${f}?w=240`" :alt="f" loading="lazy" decoding="async" />
+              <video
+                v-if="isVideoName(f)"
+                :src="`/api/media/inbox/${eid}/${f}`"
+                muted
+                playsinline
+                preload="metadata"
+                controls
+              />
+              <img v-else :src="`/api/media/inbox/${eid}/${f}?w=240`" :alt="f" loading="lazy" decoding="async" />
+              <span v-if="isVideoName(f)" class="vbadge tiny">影片</span>
               <button class="del" title="刪除" @click="delImage(f)">×</button>
             </div>
           </div>
@@ -233,16 +256,41 @@ async function rewrite() {
 }
 
 async function upload(files: File[]) {
-  const imgs = files.filter(f => f.type.startsWith('image/'))
+  const imgs = files.filter(isMediaFileObj)
   if (!imgs.length) return
   try {
     const fd = new FormData()
     imgs.forEach((f, i) => fd.append('f' + i, f, f.name || 'paste.png'))
     await $fetch(`/api/inbox/${eid}/images`, { method: 'POST', body: fd })
     await reload()
-    toast(`已加入 ${imgs.length} 張圖`)
+    toast(`已加入 ${imgs.length} 個檔案`)
   } catch (e) {
     toastErr('上傳失敗：' + errMsg(e))
+  }
+}
+
+const videoUrl = ref('')
+const videoBusy = ref(false)
+/** 影片網址下載：可能要跑幾十秒到幾分鐘，按鈕會停用並顯示進度文字 */
+async function downloadVideoUrl() {
+  const u = videoUrl.value.trim()
+  if (!u || videoBusy.value) return
+  videoBusy.value = true
+  try {
+    const r = await $fetch<{ added: string[]; failed: { url: string; reason: string }[] }>(`/api/inbox/${eid}/images`, {
+      method: 'POST',
+      body: { urls: [u], video: true }
+    })
+    if (r.failed.length) toastErr('影片沒抓到：' + r.failed[0]!.reason)
+    else {
+      toast('影片已下載')
+      videoUrl.value = ''
+    }
+    await reload()
+  } catch (e) {
+    toastErr('影片下載失敗：' + errMsg(e))
+  } finally {
+    videoBusy.value = false
   }
 }
 function onDrop(e: DragEvent) {
@@ -288,6 +336,16 @@ async function delImage(f: string) {
 async function openFolder() {
   try {
     await $fetch('/api/open-folder', { method: 'POST', body: { kind: 'inbox', id } })
+  } catch (e) {
+    toastErr(errMsg(e))
+  }
+}
+
+async function copyFolderPath() {
+  try {
+    const r = await $fetch<{ dir: string }>('/api/folder-path', { params: { kind: 'inbox', id } })
+    await navigator.clipboard.writeText(r.dir)
+    toast('資料夾路徑已複製')
   } catch (e) {
     toastErr(errMsg(e))
   }
@@ -350,7 +408,8 @@ async function del() {
 .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
 .imgcell { position: relative; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--panel-2); }
-.imgcell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.imgcell img, .imgcell video { width: 100%; height: 100%; object-fit: cover; display: block; background: #000; }
+.vbadge { position: absolute; left: 5px; top: 5px; background: rgba(0, 0, 0, 0.6); color: #fff; padding: 1px 6px; border-radius: 5px; }
 .del {
   position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0;
   border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; border: none; line-height: 1;

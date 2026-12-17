@@ -2115,7 +2115,7 @@ console.log('\n### 29. 規範只提醒不擋、社群標籤不再是必填')
   ok('規範的標籤層次不再有社群固定標籤那條', !spec.includes('**社群固定標籤**'))
   ok('標籤層次重新編號成三層', spec.includes('**標籤層次（由通用到臨時）**'))
   // 這幾處講的是適用範圍、主辦資訊、用語一致，不是「要加 tag」，應該留著
-  ok('社群名稱在其他脈絡還留著', spec.includes('（主辦：GalGame文化同好會'))
+  ok('社群名稱在其他脈絡還留著', spec.includes('（主辦：台灣Galgame同好會'))
 }
 console.log('\n### 30. 開發模式的 App 會發出別人看不到的貼文')
 {
@@ -2302,10 +2302,7 @@ console.log('\n### 32. 月幕Galgame：走站台 API，連互動數都拿得到'
   const src = await fs.readFile(join(HERE, '..', 'server', 'utils', 'ymgal.ts'), 'utf8')
   ok('token 會快取，不用每次重拿', src.includes('cached') && src.includes('expiresAt'))
   ok('提早過期，避免卡在邊界', src.includes('- 60'))
-  ok('資訊與專欄都收', src.includes('/open/topic/news') && src.includes('/open/topic/column'))
-  ok('單一端點失敗不影響另一個',
-    src.includes("for (const path of ['/open/topic/news'") && src.includes('logWarn') &&
-    src.split("for (const path of")[1].includes('} catch (e) {'))
+  ok('只收資訊，不收專欄', src.includes('/open/topic/news') && !src.includes('/open/topic/column'))
   ok('帶時區的時間不會被多減 8 小時', src.includes('已經標了時區'))
 }
 {
@@ -2452,6 +2449,35 @@ console.log('\n### 33. 發掘頁：三欄並列＋設定彈窗')
   ok('重寫合併貼文時照樣逐則送', gen.includes('post.sources.length > 1 ? post.sources'))
   const inbox = await fs.readFile(join(HERE, '..', 'app', 'pages', 'inbox', 'index.vue'), 'utf8')
   ok('素材夾有合併成一篇', inbox.includes('合併成一篇') && inbox.includes('materialIds: merge.ids'))
+}
+
+console.log('\n### kungal 情報頁：讀列表頁內嵌資料')
+{
+  const k = await import(pathToFileURL(join(HERE, '..', 'server', 'utils', 'kungal.ts')).href)
+  ok('認得情報頁', k.isKungal('https://www.kungal.com/news?lane=news'))
+  ok('RSS 網址不攔、別站不誤判', !k.isKungal('https://www.kungal.com/rss/news.xml') && !k.isKungal('https://kungal.com.evil.com/news'))
+  ok('沿用網址的 lane', k.kungalListUrl('https://www.kungal.com/news?lane=column').endsWith('lane=column'))
+  // 扁平陣列：物件欄位值是索引
+  const data = []
+  const put = v => data.push(v) - 1
+  const item = o => put(Object.fromEntries(Object.entries(o).map(([key, v]) =>
+    [key, put(v && typeof v === 'object' ? { url: put(v.url) } : v)])))
+  const base = { object: 'news_item', preview: '摘要', published_at: '2026-12-01T00:00:00Z' }
+  item({ ...base, id: '1', title: '月幕的', news_source: 'ymgal', source_url: 'https://www.ymgal.games/co/article/1', banner: { url: 'https://img.example/a.webp' } })
+  item({ ...base, id: '2', title: '彙整甲', news_source: 'galgame_hihyou', source_url: 'https://www.bilibili.com/read/cv1', banner: null })
+  item({ ...base, id: '3', title: '彙整乙', news_source: 'galgame_hihyou', source_url: 'https://www.bilibili.com/read/cv1', banner: null })
+  const r = k.parseKungal(`<script type="application/json" id="__NUXT_DATA__">${JSON.stringify(data)}</script>`)
+  ok('三則都解出來', r.length === 3)
+  ok('月幕轉載用原文網址、帶封面', r.some(x => x.link.includes('ymgal.games') && x.image.endsWith('a.webp')))
+  ok('共用彙整的情報網址不會撞在一起', new Set(r.map(x => x.link)).size === 3)
+  ok('讀不懂的頁面回空陣列', k.parseKungal('<html></html>').length === 0)
+}
+
+{
+  const f = await import(pathToFileURL(join(HERE, '..', 'server', 'utils', 'feed.ts')).href)
+  ok('分類是專欄就濾掉', f.isOpinion({ title: '某作', categories: ['专栏'] }))
+  ok('標題是心得、コラム就濾掉', f.isOpinion({ title: '通關心得' }) && f.isOpinion({ title: '連載コラム第44回' }))
+  ok('一般情報放行', !f.isOpinion({ title: 'Preview 版公開、發售日決定', categories: ['情报'] }))
 }
 
 console.log(`\n${'='.repeat(46)}\n通過 ${pass} 項，失敗 ${fail} 項`)

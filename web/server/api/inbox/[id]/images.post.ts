@@ -1,7 +1,10 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 
-/** 素材補圖：multipart 上傳（拖曳／Ctrl+V），或 { urls: [] } 從網址下載 */
+/**
+ * 素材補圖與補影片：multipart 上傳（拖曳／Ctrl+V），或 { urls: [] } 從網址下載。
+ * 影片的判斷規則同貼文那支（副檔名、已知影音站，或 video: true）。
+ */
 export default defineEventHandler(async event => {
   const id = safeSegment(getRouterParam(event, 'id') || '')
   const m = await loadMaterial(id)
@@ -16,15 +19,23 @@ export default defineEventHandler(async event => {
   if (type.includes('multipart/form-data')) {
     for (const part of (await readMultipartFormData(event)) || []) {
       if (!part.filename || !part.data?.length) continue
-      const name = await nextImageName(imgDir, extFromType(part.type || '', part.filename))
+      const ext = extFromType(part.type || '', part.filename)
+      if (VIDEO_EXT.has(ext) && part.data.length > MAX_VIDEO_BYTES) {
+        failed.push({ url: part.filename, reason: `影片超過 ${MAX_VIDEO_BYTES / 1048576} MB 上限` })
+        continue
+      }
+      const name = await nextImageName(imgDir, ext)
       await fs.writeFile(join(imgDir, name), part.data)
       added.push(name)
     }
   } else {
-    const body = await readBody<{ urls?: string[] }>(event)
+    const body = await readBody<{ urls?: string[]; video?: boolean }>(event)
     for (const url of body?.urls || []) {
       try {
-        added.push(await downloadImage(url, imgDir, m.finalUrl || m.url))
+        const ref = m.finalUrl || m.url
+        added.push(
+          body?.video || wantsVideo(url) ? (await downloadVideo(url, imgDir, ref)).file : await downloadImage(url, imgDir, ref)
+        )
       } catch (e) {
         failed.push({ url, reason: (e as Error).message })
       }

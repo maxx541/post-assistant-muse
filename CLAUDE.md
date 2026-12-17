@@ -44,11 +44,24 @@
    - 素材已被使用者在網頁合併成同一筆（原文裡有「【來源 1】【來源 2】」）時，只傳那一個 id。
 7. **回報**：把兩個版本的全文貼給使用者，說明差異、素材之間有衝突的地方、有沒有待補欄位。
 
-### body 硬規則（check 會擋）
+### 影片
+
+- 素材的 `images` 裡可以有影片（.mp4／.mov／.m4v／.webm），`show` 會標「（影片）」。`write` 時只要素材有影片，貼文預設**只勾第一支影片、圖片都不勾**（平台一則貼文不能同時帶影片與圖片）。
+- 文案要把影片當貼文的一部分：可以寫「影片裡…」，不要寫「如圖」，也不要編造影片裡沒有根據的內容。你看不到影片內容，只能依素材原文判斷。
+- 把本機影片放進素材：`add` 吃的 scrape.json 的 `downloaded` 清單可以直接列 mp4 檔名，影片檔放在 `<圖片資料夾>`。
+- Reels／影片貼文的平台：Instagram 會發成 Reels，Facebook 發成影片貼文；工具沒辦法替你驗證 Meta 端是否接受，發之前提醒使用者先用小檔案試。
+
+### X（推特）版的例外
+
+`platform` 是 `x` 時，**不用【體裁】開頭、不放（來源：…）、hashtag 可以不放**（0–3 個），預設用日文撰寫；
+其餘規則（無 emoji、無網址、不編造、不劇透）照舊。完整寫法見 `文案撰寫規範.md` 第九節。
+`check` 對 x 只會提醒（不擋）誤放的【體裁】與來源行。
+
+### body 硬規則（check 會擋；X 版除外，見上）
 
 - 首行 `【體裁】標題`；末行只放 hashtag；`（來源：XXX）` 在 hashtag 之前、全形括號
 - 全文無 emoji；正文無網址（有導流連結就寫「網址放留言」）
-- hashtag 數量：facebook 1–3、threads 2–4、instagram 3–5、x 1–3；優先用作品官方日文 tag
+- hashtag 數量：facebook 1–3、threads 2–4、instagram 3–5、x 0–3；優先用作品官方日文 tag
 - 繁體中文，作品名用《》
 - **不編造**：素材沒給的日期、價格、名額、折扣一律不寫；缺的放 `missing`
 - 不劇透、不用銷售式 CTA（「限時搶購」之類）；語氣是同好分享不是行銷
@@ -64,5 +77,14 @@
 - `data/` 與 `文案撰寫規範.md` 在 .gitignore 裡，是使用者的私人內容；不要 commit，也不要貼到外部服務。
 - 寫入前 `write` 會建立新貼文資料夾，不會覆蓋舊貼文（重名自動加 `-2`）。要改已寫的貼文，直接改 `data/posts/<id>/variants/vN.md`（保留 frontmatter），不要重寫入。
 - 工具是純 Node、無依賴；邏輯對應 `web/server/utils/material.ts` 的 `createPostFromMaterials` 與 `web/server/api/generate.post.ts` 的 `writeVariants`。那邊的欄位改了，`tools/write_post.mjs` 要一起改。
+
+## 環境提醒：playwright 在哪個 Python（2026-12-12 查過）
+
+- **playwright 已安裝，但只裝在 Python 3.10**：`C:\Users\maxx\AppData\Local\Programs\Python\Python310\python.exe`。
+- `py`／`python` 這台電腦預設是 Python 3.11（`...\Python311\python.exe`），**沒有 playwright**，直接 `py tools/x_scraper.py` 會回 `playwright_missing`。這不代表沒裝，不要再叫使用者重裝。
+- 手動執行 `tools/x_scraper.py` 請用 3.10 的完整路徑，例如：
+  `C:\Users\maxx\AppData\Local\Programs\Python\Python310\python.exe tools/x_scraper.py --status`
+- X 的瀏覽器 profile 已登入（`--status` 回 `loggedIn: true`，profile 在 `data/.browser/x`）。
+- 注意：網頁後端 `web/server/utils/xscrape.ts` 的 `findPython()` 按 `py`、`python`、`python3` 順序挑第一個能跑的，會挑到 3.11，所以網頁的 X 讀取可能也會因缺 playwright 失敗。尚未修改程式；要修可以讓它優先用 3.10，或在 3.11 補裝 playwright 與 chromium。
 
 made by 資訊老師黃博胤

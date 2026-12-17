@@ -291,19 +291,52 @@ export async function listPosts(): Promise<Post[]> {
 }
 
 export const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'])
+/**
+ * 影片跟圖片放在同一個 images/ 資料夾，靠副檔名分辨。
+ * 這樣素材 → 貼文的複製、刪除、排序、勾選、清理都不用另開一套，舊資料也完全相容。
+ * 只收 Meta 平台吃得下的容器：mp4／mov 最穩，webm 之後要轉檔。
+ */
+export const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm'])
+/** 一支影片的大小上限。Graph API 單次上傳約 1 GB，留點餘裕 */
+export const MAX_VIDEO_BYTES = 900 * 1024 * 1024
+
+export function isVideoFile(name: string): boolean {
+  const i = String(name || '').lastIndexOf('.')
+  return i > 0 && VIDEO_EXT.has(name.slice(i).toLowerCase())
+}
+
+export function isMediaFile(name: string): boolean {
+  const i = String(name || '').lastIndexOf('.')
+  return i > 0 && (IMAGE_EXT.has(name.slice(i).toLowerCase()) || VIDEO_EXT.has(name.slice(i).toLowerCase()))
+}
 
 export function extFromType(type: string, url = ''): string {
   const byUrl = extname(new URL(url, 'https://x.invalid').pathname).toLowerCase()
-  if (IMAGE_EXT.has(byUrl)) return byUrl
+  if (IMAGE_EXT.has(byUrl) || VIDEO_EXT.has(byUrl)) return byUrl
   const map: Record<string, string> = {
     'image/jpeg': '.jpg',
     'image/jpg': '.jpg',
     'image/png': '.png',
     'image/gif': '.gif',
     'image/webp': '.webp',
-    'image/avif': '.avif'
+    'image/avif': '.avif',
+    'video/mp4': '.mp4',
+    'video/quicktime': '.mov',
+    'video/x-m4v': '.m4v',
+    'video/webm': '.webm'
   }
   return map[(type || '').split(';')[0]!.trim().toLowerCase()] || '.jpg'
+}
+
+/**
+ * 預設要勾哪些檔。有影片時只勾第一支影片、圖片都不勾：
+ * 三個平台一則貼文都不能同時帶影片和圖片，預設就選會成功的那一種，
+ * 要改發圖片再自己換勾。沒有影片就維持原本的行為（全勾，合併時最多 maxSelected 個）。
+ */
+export function defaultSelection(files: string[], maxSelected = 10): boolean[] {
+  const firstVideo = files.findIndex(isVideoFile)
+  if (firstVideo >= 0) return files.map((_, i) => i === firstVideo)
+  return files.map((_, i) => i < maxSelected)
 }
 
 export async function nextImageName(dir: string, ext: string): Promise<string> {

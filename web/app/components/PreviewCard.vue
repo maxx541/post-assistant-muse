@@ -3,7 +3,7 @@
     <div class="head row">
       <div class="avatar" />
       <div class="grow">
-        <div class="name">GalGame文化同好會</div>
+        <div class="name">台灣Galgame同好會</div>
         <div class="tiny faint">{{ p.name }} 預覽</div>
       </div>
     </div>
@@ -13,7 +13,8 @@
     </div>
     <div v-if="tail" class="tiny more">— {{ p.cutoffLabel }}（{{ p.cutoff }} 字元）之後會被摺疊 —</div>
 
-    <div v-if="images.length" class="imgs" :class="'n' + Math.min(images.length, 4)">
+    <video v-if="videos?.length" class="vid" :src="videos[0]" controls muted playsinline preload="metadata" />
+    <div v-else-if="images.length" class="imgs" :class="'n' + Math.min(images.length, 4)">
       <img v-for="(src, i) in images.slice(0, 4)" :key="i" :src="src" alt="" loading="lazy" decoding="async" />
     </div>
 
@@ -25,7 +26,7 @@
 </template>
 
 <script setup lang="ts">
-const props = defineProps<{ text: string; platform: string; images: string[]; comment?: string }>()
+const props = defineProps<{ text: string; platform: string; images: string[]; videos?: string[]; comment?: string }>()
 
 const p = computed(() => getPlatform(props.platform))
 const head = computed(() => {
@@ -83,6 +84,7 @@ const tail = computed(() => {
 .imgs.n3, .imgs.n4 { grid-template-columns: 1fr 1fr; }
 .imgs img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; }
 .imgs.n1 img { aspect-ratio: 16 / 9; }
+.vid { margin-top: 10px; width: 100%; max-height: 360px; border-radius: 9px; background: #000; display: block; }
 .comment {
   margin-top: 11px;
   padding-top: 9px;

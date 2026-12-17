@@ -5,8 +5,10 @@ import { join } from 'node:path'
  *
  * 三個平台的能力差很多，這裡把差異收在一個地方：
  *   facebook  API 原生支援排程（關機照發），也可以由本機在時間到時發
- *   instagram 只能本機排程（排程參數鎖在 Meta 白名單）；一定要有圖
+ *   instagram 只能本機排程（排程參數鎖在 Meta 白名單）；一定要有圖或影片（影片發成 Reels）
  *   threads   只能本機排程；上限 500 字
+ *
+ * 媒體規則（三個平台都一樣）：一則貼文要嘛一支影片、要嘛一到多張圖，不能混。
  */
 
 export type PubPlatform = 'facebook' | 'instagram' | 'threads'
@@ -35,15 +37,18 @@ export function lintForPublish(text: string): string[] {
 export function platformBlockers(
   platform: PubPlatform,
   text: string,
-  imageCount: number
+  imageCount: number,
+  videoCount = 0
 ): string[] {
   const out: string[] = []
   const chars = [...text].length
+  if (videoCount > 1) out.push(`一則貼文只能帶一支影片，目前勾了 ${videoCount} 支`)
+  if (videoCount && imageCount) out.push('影片與圖片不能放在同一則貼文，請取消勾選其中一種')
   if (platform === 'threads' && chars > THREADS_MAX_CHARS) {
     out.push(`Threads 上限 ${THREADS_MAX_CHARS} 字，這個版本 ${chars} 字`)
   }
   if (platform === 'instagram') {
-    if (!imageCount) out.push('Instagram 一定要有圖，這則沒有選任何圖片')
+    if (!imageCount && !videoCount) out.push('Instagram 一定要有圖，這則沒有選任何圖片')
     if (chars > 2200) out.push(`Instagram 文案上限 2200 字，這個版本 ${chars} 字`)
   }
   return out
@@ -76,11 +81,12 @@ export async function publishOne(input: PublishOneInput) {
   // 才擋，那是擋了才不會白白送出去。
   const lintIssues = lintForPublish(variant.body)
 
-  const imagePaths = post.images
-    .filter(i => i.selected)
-    .map(i => join(postsDir(), input.postId, 'images', i.file))
+  const selectedFiles = post.images.filter(i => i.selected)
+  const pathOf = (f: string) => join(postsDir(), input.postId, 'images', f)
+  const imagePaths = selectedFiles.filter(i => !isVideoFile(i.file)).map(i => pathOf(i.file))
+  const videoPaths = selectedFiles.filter(i => isVideoFile(i.file)).map(i => pathOf(i.file))
 
-  const blockers = platformBlockers(input.platform, variant.body, imagePaths.length)
+  const blockers = platformBlockers(input.platform, variant.body, imagePaths.length, videoPaths.length)
   if (blockers.length) throw createError({ statusCode: 400, message: blockers.join('；') })
 
   const comment =
@@ -95,13 +101,21 @@ export async function publishOne(input: PublishOneInput) {
 
   if (input.platform === 'facebook') {
     const mode: PublishMode = input.fbMode === 'schedule' ? 'schedule' : 'now'
-    const r = await publishToPage(m, {
-      message: variant.body,
-      imagePaths,
-      mode,
-      scheduledAt: input.scheduledAt,
-      comment
-    })
+    const r = videoPaths.length
+      ? await publishVideoToPage(m, {
+          message: variant.body,
+          videoPath: videoPaths[0]!,
+          mode,
+          scheduledAt: input.scheduledAt,
+          comment
+        })
+      : await publishToPage(m, {
+          message: variant.body,
+          imagePaths,
+          mode,
+          scheduledAt: input.scheduledAt,
+          comment
+        })
     return {
       platform: 'facebook' as const,
       externalId: r.postId,
@@ -109,6 +123,7 @@ export async function publishOne(input: PublishOneInput) {
       commentId: r.commentId,
       commentSkipped: r.commentSkipped,
       photos: r.photos,
+      videos: videoPaths.length,
       notes: [] as string[],
       lintIssues,
       mode
@@ -117,8 +132,8 @@ export async function publishOne(input: PublishOneInput) {
 
   const r =
     input.platform === 'instagram'
-      ? await publishToInstagram(m, { message: variant.body, imagePaths, comment })
-      : await publishToThreads(m, { message: variant.body, imagePaths })
+      ? await publishToInstagram(m, { message: variant.body, imagePaths, videoPath: videoPaths[0], comment })
+      : await publishToThreads(m, { message: variant.body, imagePaths, videoPath: videoPaths[0] })
 
   return {
     platform: input.platform,
@@ -129,6 +144,7 @@ export async function publishOne(input: PublishOneInput) {
       r.commentSkipped ||
       (input.platform === 'threads' && comment ? 'Threads 沒有留言 API，導流連結要自己補' : ''),
     photos: r.photos,
+    videos: videoPaths.length,
     notes: r.notes,
     lintIssues,
     mode: 'now' as const

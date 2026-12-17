@@ -73,6 +73,8 @@ def read_variants(post_dir):
 def embed_images(img_dir, files):
     """把圖片轉成 data URI。太大或太多就跳過，並回報跳掉幾張"""
     embedded, skipped, used = [], 0, 0
+    # 影片不嵌（data URI 會爆量，預覽頁也不需要播放），只嵌圖片
+    files = [f for f in files if not f.lower().endswith(('.mp4', '.mov', '.m4v', '.webm'))]
     for f in files[:MAX_IMAGES]:
         p = os.path.join(img_dir, f)
         try:

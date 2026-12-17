@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs'
+import { promises as fs, openAsBlob } from 'node:fs'
 import { join, basename } from 'node:path'
 
 /**
@@ -124,10 +124,10 @@ export async function graphGet(version: string, path: string, params: Record<str
   return JSON.parse(text)
 }
 
-export async function graphPost(version: string, path: string, form: FormData, label = path) {
+export async function graphPost(version: string, path: string, form: FormData, label = path, timeoutMs = 180_000) {
   const url = graphUrl(version, path)
   const t0 = Date.now()
-  const res = await fetch(url, { method: 'POST', body: form, signal: AbortSignal.timeout(180_000) })
+  const res = await fetch(url, { method: 'POST', body: form, signal: AbortSignal.timeout(timeoutMs) })
   const text = await res.text()
   const shown: Record<string, unknown> = {}
   for (const [k, v] of form.entries()) {
@@ -283,6 +283,103 @@ export function buildFeedParams(
     }
   }
   return params
+}
+
+/**
+ * 組出 /videos 的參數。影片不像圖片能用 attached_media 組多圖，
+ * 是另一條路：一則貼文就是一支影片，文案放在 description。
+ * 排程除了 scheduled_publish_time，還要 unpublished_content_type=SCHEDULED 才會進「已排程」。
+ */
+export function buildVideoParams(
+  message: string,
+  mode: PublishMode,
+  scheduledAt?: number
+): Record<string, string> {
+  const params: Record<string, string> = { description: message }
+  if (mode === 'now') {
+    params.published = 'true'
+  } else {
+    params.published = 'false'
+    if (mode === 'schedule' && scheduledAt) {
+      params.scheduled_publish_time = String(Math.floor(scheduledAt / 1000))
+      params.unpublished_content_type = 'SCHEDULED'
+    }
+  }
+  return params
+}
+
+/** 影片上傳可能很久（檔案大、Meta 要先收完），逾時放寬到 15 分鐘 */
+export const VIDEO_UPLOAD_TIMEOUT_MS = 15 * 60_000
+
+const VIDEO_MIME: Record<string, string> = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm'
+}
+
+/**
+ * 把本機影片當成 Blob 交給 FormData，不把整支讀進記憶體。
+ * Node 的 fs.openAsBlob 是延遲讀檔，送出時才串流。
+ */
+export async function videoBlob(filePath: string) {
+  const name = basename(filePath)
+  const ext = name.slice(name.lastIndexOf('.')).toLowerCase()
+  const size = (await fs.stat(filePath)).size
+  if (size > MAX_VIDEO_BYTES) {
+    throw createError({
+      statusCode: 400,
+      message: `影片 ${Math.round(size / 1048576)} MB，超過 ${MAX_VIDEO_BYTES / 1048576} MB 上限。先壓縮再上傳。`
+    })
+  }
+  const blob = await openAsBlob(filePath, { type: VIDEO_MIME[ext] || 'video/mp4' })
+  return { blob, name, size }
+}
+
+/** 發影片貼文到專頁。模式與圖片貼文一致：立即／未發佈／排程 */
+export async function publishVideoToPage(
+  m: MetaSettings,
+  input: { message: string; videoPath: string; mode: PublishMode; scheduledAt?: number; comment?: string }
+) {
+  if (!m.pageId || !m.pageToken) {
+    throw createError({ statusCode: 400, message: '還沒連接 Facebook 專頁。到「設定」頁完成連接。' })
+  }
+  const bad = validateSchedule(input.mode, input.scheduledAt)
+  if (bad) throw createError({ statusCode: 400, message: bad })
+
+  const modeLabel = input.mode === 'now' ? '立即發佈' : input.mode === 'draft' ? '存成未發佈貼文' : '排程發佈'
+  const { blob, name, size } = await videoBlob(input.videoPath)
+  logInfo('meta', `${modeLabel}影片到「${m.pageName || m.pageId}」｜${name}（${Math.round(size / 1048576)} MB）`)
+
+  const params = buildVideoParams(input.message, input.mode, input.scheduledAt)
+  const form = new FormData()
+  form.append('access_token', m.pageToken)
+  for (const [k, v] of Object.entries(params)) form.append(k, v)
+  form.append('source', blob, name)
+  const d = await graphPost(m.graphVersion, `${m.pageId}/videos`, form, `${m.pageId}/videos（${name}）`, VIDEO_UPLOAD_TIMEOUT_MS)
+  const postId = String(d.id || '')
+  if (!postId) throw createError({ statusCode: 502, message: '影片上傳沒有回傳 id' })
+
+  let commentId = ''
+  let commentSkipped = ''
+  if (input.comment?.trim()) {
+    if (input.mode === 'now') {
+      try {
+        commentId = await addComment(m, postId, input.comment.trim())
+      } catch (e) {
+        // 影片剛上傳還在處理，留言可能暫時貼不上；貼文本身已經成功，不要整個回報失敗
+        commentSkipped = '影片還在處理中，留言沒貼成功，稍後按「補貼留言」：' + (e as Error).message
+        logWarn('meta', commentSkipped)
+      }
+    } else {
+      commentSkipped =
+        input.mode === 'schedule'
+          ? '貼文還沒上線，留言等排程時間到了再按「補貼留言」'
+          : '貼文還沒公開，先按「發佈這則」把它轉成公開，再按「補貼留言」'
+    }
+  }
+  logOk('meta', `${modeLabel}影片完成｜${postId}${commentId ? '｜留言已貼' : ''}`)
+  return { postId, permalink: postPermalink(postId), commentId, commentSkipped, photos: 0, videos: 1 }
 }
 
 const IMAGE_MIME: Record<string, string> = {

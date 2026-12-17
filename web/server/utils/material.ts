@@ -176,7 +176,11 @@ export async function createPostFromMaterials(
   }
 
   for (const m of ms) {
-    const files = merged ? m.images.slice(0, MERGE_IMAGES_PER_MATERIAL) : m.images
+    // 合併時每則只取前幾個檔，但影片一律保留——影片通常是那則素材的重點，不能被圖片擠掉
+    const all = m.images
+    const files = merged
+      ? [...new Set([...all.slice(0, MERGE_IMAGES_PER_MATERIAL), ...all.filter(isVideoFile).slice(0, 1)])]
+      : all
     for (const f of files) {
       const from = join(inboxDir(), m.id, 'images', f)
       if (!(await exists(from))) continue
@@ -190,6 +194,13 @@ export async function createPostFromMaterials(
         selected: !merged || post.images.length < MAX_SELECTED_IMAGES
       })
     }
+  }
+  // 有影片時預設只勾一支影片：平台一則貼文不能同時帶影片與圖片，預設選會成功的那種
+  if (post.images.some(i => isVideoFile(i.file))) {
+    const sel = defaultSelection(post.images.map(i => i.file))
+    post.images.forEach((i, k) => {
+      i.selected = sel[k]!
+    })
   }
   await savePostMeta(post)
   return postId

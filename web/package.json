@@ -6,7 +6,8 @@
     "dev": "nuxt dev",
     "build": "nuxt build",
     "preview": "nuxt preview",
-    "test": "node test/e2e.mjs"
+    "test": "node test/e2e.mjs",
+    "test:video": "node test/video.mjs"
   },
   "dependencies": {
     "nuxt": "^4.0.0",

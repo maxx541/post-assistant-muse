@@ -198,6 +198,7 @@ def cmd_scrape(url: str, images_dir: str | None, headless: bool, timeout_ms: int
         "handle": "",
         "createdAt": "",
         "images": [],
+        "hasVideo": False,
         "links": [],
         "downloaded": [],
         "loggedIn": False,
@@ -333,6 +334,11 @@ def cmd_scrape(url: str, images_dir: str | None, headless: bool, timeout_ms: int
                         result["images"].append(poster)
             except Exception:
                 pass
+            # 推文有影片／GIF：只標記，檔案交給 tools/video_dl.py（yt-dlp）下載
+            try:
+                result["hasVideo"] = art.locator("video").count() > 0
+            except Exception:
+                result["hasVideo"] = False
 
             if images_dir and result["images"]:
                 d = Path(images_dir)

@@ -148,11 +148,15 @@ async function collectUrl(url: string, platforms: string[]): Promise<CollectResu
     m.warning = String(sc.warning || '')
     m.links = await linksOf(sc, url)
     m.images.push(...(await downloadImages(sc, imgDir, m.finalUrl)))
+    // 影片跟圖片放同一個資料夾；抓不到只在 warning 說明，不影響素材
+    const vid = await collectVideos(sc, imgDir, m.finalUrl)
+    m.images.push(...vid.files)
+    if (vid.warnings.length) m.warning = [m.warning, ...vid.warnings].filter(Boolean).join(' ')
 
     await saveMaterial(m)
     logOk(
       'material',
-      `存入素材夾：${m.title || id}｜內文 ${[...m.text].length} 字｜圖 ${m.images.length}｜連結 ${m.links.length}`
+      `存入素材夾：${m.title || id}｜內文 ${[...m.text].length} 字｜圖片與影片 ${m.images.length}（影片 ${m.images.filter(isVideoFile).length}）｜連結 ${m.links.length}`
     )
     return { url, id, title: m.title, ok: true }
   } catch (e) {
@@ -223,7 +227,12 @@ async function collectMerged(urls: string[], platforms: string[], ctx: JobCtx) {
       }
       const added = await downloadImages(sc, imgDir, finalUrl)
       m.images.push(...added)
-      ctx.step(`抓到「${title || url}」，${added.length} 張圖`, true)
+      // 合併模式一則素材也只收一支影片（平台一則貼文只能帶一支）
+      const hasVid = m.images.some(isVideoFile)
+      const vid = hasVid ? { files: [] as string[], warnings: [] as string[] } : await collectVideos(sc, imgDir, finalUrl)
+      m.images.push(...vid.files)
+      warnings.push(...vid.warnings)
+      ctx.step(`抓到「${title || url}」，${added.length} 張圖${vid.files.length ? '、1 支影片' : ''}`, true)
     } catch (e) {
       failed++
       const msg = (e as { message?: string }).message || String(e)

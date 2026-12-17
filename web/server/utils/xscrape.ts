@@ -15,6 +15,8 @@ export interface XResult {
   handle: string
   createdAt: string
   images: string[]
+  /** 推文帶影片或 GIF。真正的檔案由 videodl.ts 用 yt-dlp 下載，這裡只標記 */
+  hasVideo?: boolean
   links: { url: string; label: string }[]
   downloaded: string[]
   loggedIn: boolean
@@ -425,6 +427,7 @@ export function toScrapeResult(x: XResult) {
     siteName: 'X',
     sourceGuess: x.handle || x.author || 'X',
     images: x.images || [],
+    hasVideo: !!x.hasVideo,
     links: x.links || [],
     warning: x.warning || (x.loggedIn ? '' : '目前未登入 X，抓到的內容可能不完整'),
     via: 'playwright' as const,

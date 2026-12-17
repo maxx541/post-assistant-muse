@@ -64,7 +64,7 @@ export default defineEventHandler(async event => {
 
     // 合併時每則只送會帶進貼文的那幾張，各自的第一張當主視覺優先送
     const imageFiles = ms.flatMap((m, i) =>
-      (merged ? m.images.slice(0, MERGE_IMAGES_PER_MATERIAL) : m.images).map((f, k) => ({
+      (merged ? m.images.slice(0, MERGE_IMAGES_PER_MATERIAL) : m.images).filter(f => !isVideoFile(f)).map((f, k) => ({
         path: join(inboxDir(), m.id, 'images', f),
         name: merged ? `素材${i + 1}/${f}` : f,
         lead: merged ? k === 0 : undefined
@@ -75,6 +75,7 @@ export default defineEventHandler(async event => {
       : { images: [], skipped: [] as string[] }
 
     const sources = ms.map(materialToSource)
+    const videoCount = ms.reduce((n, m) => n + m.images.filter(isVideoFile).length, 0)
     const { draft, usage, model, note } = await generateDrafts({
       spec,
       text: joinSourceTexts(sources),
@@ -90,6 +91,7 @@ export default defineEventHandler(async event => {
       memory,
       perPlatform,
       images,
+      videoCount,
       sources: merged ? sources : undefined
     })
 
@@ -118,8 +120,9 @@ export default defineEventHandler(async event => {
   if (!post) throw createError({ statusCode: 404, message: '找不到這則貼文' })
 
   const selected = post.images.filter(i => i.selected)
+  const videoCount = selected.filter(i => isVideoFile(i.file)).length
   const { images, skipped } = settings.sendImages
-    ? await loadImages(join(postsDir(), id, 'images'), selected.map(i => i.file))
+    ? await loadImages(join(postsDir(), id, 'images'), selected.filter(i => !isVideoFile(i.file)).map(i => i.file))
     : { images: [], skipped: [] as string[] }
 
   const platforms = body?.platforms?.length ? body.platforms : post.platforms
@@ -136,6 +139,7 @@ export default defineEventHandler(async event => {
     memory,
     perPlatform,
     images,
+    videoCount,
     // 合併撰寫的貼文重寫時，照樣逐則送，不然模型只看得到串在一起的一大段
     sources: post.sources.length > 1 ? post.sources : undefined
   })

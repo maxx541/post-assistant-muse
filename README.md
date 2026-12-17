@@ -2,7 +2,7 @@
 
 社群粉專的貼文製作工具。**收素材 → AI 依規範撰寫 → 檢查 → 發佈到 Facebook／Instagram／Threads**，全部在本機跑，資料存在自己的資料夾裡。
 
-原本是為「GalGame文化同好會」寫的，但撰寫規範是一個可替換的 Markdown 檔（`文案撰寫規範.md`），改那份就等於改寫作行為，不用動程式。
+原本是為「台灣Galgame同好會」寫的，但撰寫規範是一個可替換的 Markdown 檔（`文案撰寫規範.md`），改那份就等於改寫作行為，不用動程式。
 
 ---
 
@@ -33,7 +33,8 @@ AI 撰寫 ── 依規範判斷體裁、寫出多個語氣版本
 | | 版本 | 用途 |
 |---|---|---|
 | Node.js | 20 以上 | 主程式 |
-| Python | 3.10 以上 | 只有讀推特／FB／IG 要用（Playwright） |
+| Python | 3.10 以上 | 讀推特／FB／IG（Playwright）、下載影片（yt-dlp） |
+| ffmpeg | 任一版本 | 只有影音站的影片要合併音軌與畫面時才需要；直接的 .mp4 連結與自己上傳的影片不需要 |
 
 AI 撰寫需要一組 **OpenAI 相容的 Chat Completions** 端點與金鑰。預設指向 Google Gemini 的相容端點，換成 OpenRouter、本機 gateway 或別家都可以，只要改設定。
 
@@ -80,6 +81,8 @@ npm run dev             # http://localhost:4321
 
 兩種收法：**貼連結**（自動抓標題、內文、圖片、來源）或**本地素材**（自己貼文字與圖）。
 
+**影片**也是素材：貼連結時，網址是 YouTube、X、Bilibili、IG Reels、Facebook Reels／影片這類影音站，或頁面有 `og:video`，會順便把影片下載下來（`tools/video_dl.py`，用 yt-dlp，優先挑 H.264 + AAC 的 mp4，最大 900 MB）。推文帶影片也會抓。素材頁另有「影片網址」欄可以單獨補一支，也能直接拖曳 mp4／mov 進去。影片跟圖片放在同一個 `images/` 資料夾，靠副檔名分辨；抓不到影片只會在素材的警告裡說明，不影響內文與圖片。
+
 一次可以貼多個連結。抓取跑在伺服器的背景工作上，切到別頁、關掉分頁都不影響，回來進度還在。
 
 底部有統一的批量列：全選、AI 撰寫、批量刪除、清掉已撰寫的。刪除會連圖片資料夾一起移除。
@@ -89,7 +92,9 @@ npm run dev             # http://localhost:4321
 ### 貼文
 
 - 多個語氣版本分頁切換，可以鎖定某版不被重新撰寫覆蓋
-- 圖片**拖曳換順序**，左上角數字就是發佈順序；沒勾的發佈時跳過
+- 圖片與影片**拖曳換順序**，左上角數字就是發佈順序；沒勾的發佈時跳過
+- 影片可以在貼文頁直接上傳或貼網址下載，手機預覽會顯示播放器。**一則貼文要嘛一支影片、要嘛圖片，不能混**（三個平台都一樣）：素材有影片時預設只勾一支影片，勾錯會當場提醒，發佈與排程也會擋下
+- AI 撰寫時不會把影片送給模型（模型看不到影片內容），只會告知「這則貼文附影片」，讓文案把影片當成貼文的一部分，不寫「如圖」
 - 即時的規範檢查（硬規定／建議分級）
 - **反饋優化**：改完稿按一下，AI 會比對它的原稿和你的終稿，把你的偏好記進記憶庫，之後撰寫會帶上
 
@@ -99,9 +104,11 @@ npm run dev             # http://localhost:4321
 
 | 平台 | 立即 | 排程 |
 |---|---|---|
-| Facebook | ✓ | **交給 Meta**（電腦關機照發）或本機排程 |
-| Instagram | ✓ | 只能本機排程 |
-| Threads | ✓ | 只能本機排程 |
+| Facebook | ✓（圖片、影片） | **交給 Meta**（電腦關機照發）或本機排程 |
+| Instagram | ✓（圖片、影片發成 Reels） | 只能本機排程 |
+| Threads | ✓（圖片、影片） | 只能本機排程 |
+
+**影片怎麼發**：Facebook 走 `/{page}/videos`（文案放 description，立即／未發佈／排程三種模式都支援）。Instagram 與 Threads 一樣只吃公開網址，做法跟圖片相同：本機影片先以未發佈方式傳到 Facebook 專頁，等 Meta 處理完讀它的 `source` 網址，餵給 Reels（`media_type=REELS`）或 Threads（`media_type=VIDEO`）的容器，發完把暫存影片刪掉。上傳用串流（`fs.openAsBlob`），不會把整支影片讀進記憶體。
 
 IG 與 Threads 的 API 只吃公開網址的圖片，不能直接上傳檔案。工具的做法是先把圖以未發佈方式傳到 Facebook 取得 CDN 網址，餵給對方之後再把暫存照片刪掉——不需要另外辦圖床。
 
@@ -238,9 +245,19 @@ data/
 ## 測試
 
 ```bash
-npm test        # 需要 dev server 開著
+npm test              # 需要 dev server 開著
+npm run test:video    # 影片：純函式 + 上傳／串流／下載／發佈擋下，需要 dev server 與 ffmpeg
 npm run build
 ```
+
+`test:video` 會建立與刪除測試貼文，建議用獨立資料夾跑，不要碰到真的資料：
+
+```bash
+POST_DATA_DIR=<暫存資料夾> POST_SPEC_FILE=<空檔> npx nuxt dev --port 4399
+BASE_URL=http://localhost:4399 POST_DATA_DIR=<同一個資料夾> npm run test:video
+```
+
+> 同一個專案資料夾不要同時開兩個 `nuxt dev`——它們共用 `web/.nuxt`，後開的會讓先開的那個 worker 掛掉（回 500「worker exited」），改任一個伺服器檔案才會重新載入。
 
 端對端測試，直接打真的 API 與檔案系統，不用 mock。跑之前先 `npm run dev`。
 
@@ -250,6 +267,8 @@ npm run build
 
 - **本機排程要工具開著。** IG／Threads 沒有排程 API，只有 Facebook 可以交給 Meta。
 - **IG 與 Threads 的圖片走 Facebook CDN 中轉。** 那是 Meta 的簽章網址，哪天改規則就得換成真的圖床。
+- **影片發佈到 IG Reels／Threads 還沒有用真帳號驗證過。** 組參數、擋下混發、串流上傳、Range 播放、yt-dlp 下載都有測試（`npm run test:video`），但 Meta 那端的實際行為（暫存影片的 `source` 是否可被 IG 抓取、Reels 的長度與比例限制）需要用自己的帳號先發一支小影片試。Reels 建議 9:16、90 秒內；影片需 H.264 + AAC 的 mp4／mov。
+- **影片一支最大 900 MB**，上傳是整支一次送出（Graph API 的非分段上傳），更大的要先壓縮。
 - **推特抓取會佔用瀏覽器**，一個帳號約一分鐘，追蹤數量多的話一輪要不少時間，而且連太兇會被 X 限流。設定裡有帳號間隔可以調。
 - **新聞網站爬列表頁時常常拿不到發佈時間**，那種情況時效不列入判斷。
 - **要先有撰寫規範才能用。** 版本庫裡不附任何範本，得自己寫一份丟進去。
@@ -262,6 +281,7 @@ npm run build
 貼文自動平台.bat      Windows 啟動器（純 ASCII，邏輯在 tools/start.ps1）
 tools/
   x_scraper.py        Playwright 推特抓取
+  video_dl.py         影片下載（yt-dlp）
   social_scraper.py   Playwright Facebook／Instagram 抓取
   preview.py          把貼文／素材算成一頁 HTML 預覽
   apply_edits.py      把預覽頁上的修改寫回本機
